@@ -1,3 +1,4 @@
+
 <!DOCTYPE html>
 <html lang="my">
 <head>
@@ -64,7 +65,7 @@
 <body>
   <header>
     <h1>🎵 Music Mood Vault</h1>
-    <p>Offline Mood List + Local MP3 / Bundle MP3</p>
+    <p>Offline Mood List + MP3 / MP4 (IndexedDB)</p>
   </header>
 
   <section class="card">
@@ -80,9 +81,9 @@
         <option value="Night">Night</option>
       </select>
 
-      <label for="mp3File" class="file-label">📁 ဖုန်းထဲက MP3 ရွေးရန်</label>
-      <input type="file" id="mp3File" accept="audio/*,.mp3" style="display:none;" />
-      <div id="fileName" class="file-name">MP3 ဖိုင် မရွေးရသေးပါ</div>
+      <label for="mediaFile" class="file-label">📁 ဖုန်းထဲက MP3 / MP4 ရွေးရန်</label>
+      <input type="file" id="mediaFile" accept="audio/*,video/mp4,.mp3,.mp4" style="display:none;" />
+      <div id="fileName" class="file-name">ဖိုင် မရွေးရသေးပါ</div>
 
       <input type="text" id="audioPath" placeholder="Bundle MP3 (ဥပမာ ./music/song1.mp3)" />
       <input type="text" id="link" placeholder="Link (Optional)" />
@@ -114,13 +115,62 @@
   </section>
 
   <script>
-    const KEY = "music_mood_vault_clean_v2";
-    let songs = JSON.parse(localStorage.getItem(KEY) || "[]");
-    let activeMood = "All";
-    let pickedAudioData = "";
+    const META_KEY = "music_mood_vault_meta_v3";
+    const DB_NAME = "MusicMoodVaultDB";
+    const STORE_NAME = "media";
 
-    function save() {
-      localStorage.setItem(KEY, JSON.stringify(songs));
+    let songs = JSON.parse(localStorage.getItem(META_KEY) || "[]");
+    let activeMood = "All";
+    let pickedFile = null;
+    let db = null;
+    const activeUrls = [];
+
+    function openDB() {
+      return new Promise((resolve, reject) => {
+        const req = indexedDB.open(DB_NAME, 1);
+        req.onupgradeneeded = () => {
+          const d = req.result;
+          if (!d.objectStoreNames.contains(STORE_NAME)) {
+            d.createObjectStore(STORE_NAME);
+          }
+        };
+        req.onsuccess = () => { db = req.result; resolve(db); };
+        req.onerror = () => reject(req.error);
+      });
+    }
+
+    async function putMedia(id, file) {
+      const d = db || await openDB();
+      return new Promise((resolve, reject) => {
+        const tx = d.transaction(STORE_NAME, "readwrite");
+        tx.objectStore(STORE_NAME).put(file, id);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+    }
+
+    async function getMedia(id) {
+      const d = db || await openDB();
+      return new Promise((resolve, reject) => {
+        const tx = d.transaction(STORE_NAME, "readonly");
+        const req = tx.objectStore(STORE_NAME).get(id);
+        req.onsuccess = () => resolve(req.result || null);
+        req.onerror = () => reject(req.error);
+      });
+    }
+
+    async function delMedia(id) {
+      const d = db || await openDB();
+      return new Promise((resolve, reject) => {
+        const tx = d.transaction(STORE_NAME, "readwrite");
+        tx.objectStore(STORE_NAME).delete(id);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+    }
+
+    function saveMeta() {
+      localStorage.setItem(META_KEY, JSON.stringify(songs));
     }
     function esc(s) {
       return String(s || "").replace(/[&<>"']/g, m => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[m]));
@@ -137,32 +187,25 @@
       el.classList.toggle("err", isErr);
     }
 
-    document.getElementById("mp3File").addEventListener("change", e => {
+    document.getElementById("mediaFile").addEventListener("change", e => {
       const file = e.target.files && e.target.files[0];
       const nameEl = document.getElementById("fileName");
-      pickedAudioData = "";
+      pickedFile = file || null;
       if (!file) {
-        nameEl.textContent = "MP3 ဖိုင် မရွေးရသေးပါ";
+        nameEl.textContent = "ဖိုင် မရွေးရသေးပါ";
         return;
       }
-      if (file.size > 6 * 1024 * 1024) {
-        nameEl.textContent = `${file.name} (ဖိုင်ကြီးလွန်းလို့ storage ထဲ မသိမ်းနိုင်ပါ)`;
-        setMsg("6MB အောက် MP3 ဖိုင်ကို ရွေးပါ သို့မဟုတ် ./music/ ထဲ တင်သုံးပါ။", true);
-        return;
+      const mb = (file.size / (1024 * 1024)).toFixed(1);
+      nameEl.textContent = `ရွေးထားသော ဖိုင်: ${file.name} (${mb} MB)`;
+      if (!document.getElementById("title").value.trim()) {
+        document.getElementById("title").value = file.name.replace(/\.[^.]+$/, "");
       }
-      const reader = new FileReader();
-      reader.onload = () => {
-        pickedAudioData = String(reader.result || "");
-        nameEl.textContent = `ရွေးထားသော ဖိုင်: ${file.name}`;
-        if (!document.getElementById("title").value.trim()) {
-          document.getElementById("title").value = file.name.replace(/\.[^.]+$/, "");
-        }
-        setMsg("MP3 ဖိုင် အဆင်သင့်ဖြစ်ပါပြီ။");
-      };
-      reader.readAsDataURL(file);
+      setMsg("ဖိုင် အဆင်သင့်ဖြစ်ပါပြီ (MP4 ကိုလည်း audio player နဲ့ ဖွင့်နိုင်ပါတယ်)။");
     });
 
-    function render() {
+    async function render() {
+      while (activeUrls.length) URL.revokeObjectURL(activeUrls.pop());
+
       const q = document.getElementById("searchInput").value.trim().toLowerCase();
       const list = document.getElementById("vaultList");
       const rows = songs.filter(s =>
@@ -170,14 +213,29 @@
         (!q || (s.title||"").toLowerCase().includes(q) || (s.artist||"").toLowerCase().includes(q) || (s.note||"").toLowerCase().includes(q))
       );
       if (!rows.length) { list.innerHTML = `<div class="empty">သီချင်း မရှိသေးပါဘူး</div>`; return; }
-      list.innerHTML = rows.map(s => `
+
+      const resolved = await Promise.all(rows.map(async s => {
+        let src = s.audioSrc || "";
+        if (s.hasBlob) {
+          try {
+            const blob = await getMedia(s.id);
+            if (blob) {
+              src = URL.createObjectURL(blob);
+              activeUrls.push(src);
+            }
+          } catch (_) {}
+        }
+        return { ...s, playSrc: src };
+      }));
+
+      list.innerHTML = resolved.map(s => `
         <div class="item">
           <div class="top">
             <div><div class="title">${esc(s.title)}</div><div class="artist">${esc(s.artist)}</div></div>
             <span class="badge">${esc(s.mood)}</span>
           </div>
           ${s.note ? `<div class="note">${esc(s.note)}</div>` : ""}
-          ${s.audioSrc ? `<audio controls preload="metadata" src="${esc(s.audioSrc)}"></audio>` : ""}
+          ${s.playSrc ? `<audio controls preload="metadata" src="${esc(s.playSrc)}"></audio>` : ""}
           <div class="actions">
             ${s.link ? `<a class="link" href="${esc(s.link)}" target="_blank" rel="noopener">Link ↗</a>` : `<span></span>`}
             <button type="button" class="del" onclick="delSong('${esc(s.id)}')">ဖျက်မယ်</button>
@@ -186,36 +244,45 @@
       `).join("");
     }
 
-    window.delSong = function(id) {
+    window.delSong = async function(id) {
       songs = songs.filter(s => s.id !== id);
-      save(); render();
+      saveMeta();
+      try { await delMedia(id); } catch (_) {}
+      render();
     };
 
-    document.getElementById("vaultForm").addEventListener("submit", e => {
+    document.getElementById("vaultForm").addEventListener("submit", async e => {
       e.preventDefault();
+      const id = String(Date.now());
       const pathSrc = normPath(document.getElementById("audioPath").value);
-      const finalAudio = pickedAudioData || pathSrc;
-      const newItem = {
-        id: String(Date.now()),
+      let hasBlob = false;
+
+      if (pickedFile) {
+        try {
+          await putMedia(id, pickedFile);
+          hasBlob = true;
+        } catch (err) {
+          setMsg("IndexedDB သိမ်းမရပါ: " + (err && err.message ? err.message : "storage error"), true);
+          return;
+        }
+      }
+
+      songs.unshift({
+        id,
         title: document.getElementById("title").value.trim(),
         artist: document.getElementById("artist").value.trim(),
         mood: document.getElementById("mood").value,
-        audioSrc: finalAudio,
+        audioSrc: hasBlob ? "" : pathSrc,
+        hasBlob,
         link: document.getElementById("link").value.trim(),
         note: document.getElementById("note").value.trim()
-      };
-      songs.unshift(newItem);
-      try {
-        save();
-      } catch (_) {
-        songs.shift();
-        setMsg("ဖုန်း storage ပြည့်သွားလို့ MP3 ကို သိမ်းမရပါ။ Path နဲ့ သုံးပါ။", true);
-        return;
-      }
-      pickedAudioData = "";
-      document.getElementById("fileName").textContent = "MP3 ဖိုင် မရွေးရသေးပါ";
+      });
+
+      saveMeta();
+      pickedFile = null;
+      document.getElementById("fileName").textContent = "ဖိုင် မရွေးရသေးပါ";
       e.target.reset();
-      render();
+      await render();
       setMsg("သိမ်းပြီးပါပြီ။");
     });
 
@@ -234,7 +301,7 @@
       const txt = JSON.stringify(songs, null, 2);
       box.style.display = "block"; box.value = txt;
       try { await navigator.clipboard.writeText(txt); } catch (_) {}
-      setMsg("JSON ထုတ်ပြီးပါပြီ။");
+      setMsg("JSON ထုတ်ပြီးပါပြီ (ဖိုင်များက ဖုန်း IndexedDB ထဲမှာပဲ ကျန်ပါတယ်)။");
     });
     document.getElementById("toggleImportBtn").addEventListener("click", () => {
       const show = box.style.display === "none";
@@ -245,14 +312,14 @@
       try {
         const arr = JSON.parse(box.value);
         if (!Array.isArray(arr)) throw new Error("Array မဟုတ်ပါ");
-        songs = arr; save(); render();
+        songs = arr; saveMeta(); render();
         setMsg("Import ပြီးပါပြီ။");
       } catch (err) {
         setMsg("Error: " + err.message, true);
       }
     });
 
-    render();
+    openDB().finally(render);
 
     if ("serviceWorker" in navigator) {
       navigator.serviceWorker.register("./sw.js").catch(() => {});
