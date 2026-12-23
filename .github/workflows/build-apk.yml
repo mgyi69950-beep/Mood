@@ -1,0 +1,45 @@
+name: Build Mood Vault APK
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Bubblewrap
+        run: npm install -g @bubblewrap/cli
+
+      - name: Build TWA APK
+        run: |
+          mkdir -p apk-build
+          cd apk-build
+          yes | bubblewrap init --manifest=https://mgyi69950-beep.github.io/Mood/manifest.json || true
+          ls -la
+          yes | bubblewrap build --skipPwaValidation || true
+          find . -name "*.apk" -maxdepth 4
+
+      - name: Upload APK if built
+        uses: actions/upload-artifact@v4
+        with:
+          name: mood-vault-apk
+          path: apk-build/**/*.apk
+          if-no-files-found: warn
+          
