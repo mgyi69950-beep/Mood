@@ -25,6 +25,12 @@
       border-radius: 10px; color: var(--text); padding: 11px 12px; font-size: 0.94rem; margin-bottom: 10px;
     }
     textarea { min-height: 70px; resize: vertical; }
+    .file-label {
+      display: block; width: 100%; background: #0f172a; border: 1px dashed var(--accent);
+      color: var(--accent); border-radius: 10px; padding: 11px 12px; font-size: 0.9rem;
+      text-align: center; cursor: pointer; margin-bottom: 8px;
+    }
+    .file-name { color: var(--muted); font-size: 0.82rem; margin-bottom: 10px; word-break: break-all; }
     button.primary {
       width: 100%; background: var(--accent); color: #0f172a; font-weight: 700;
       border: none; border-radius: 10px; padding: 12px; font-size: 0.98rem; cursor: pointer;
@@ -51,13 +57,14 @@
     .link { color: var(--accent); font-size: 0.85rem; text-decoration: none; font-weight: 600; }
     .del { background: transparent; border: 1px solid rgba(239,68,68,0.45); color: var(--danger); border-radius: 8px; padding: 4px 10px; font-size: 0.8rem; cursor: pointer; }
     .msg { color: var(--ok); font-size: 0.84rem; margin-top: 8px; min-height: 18px; }
+    .err { color: var(--danger); }
     .empty { text-align: center; color: var(--muted); padding: 18px; font-size: 0.9rem; }
   </style>
 </head>
 <body>
   <header>
     <h1>🎵 Music Mood Vault</h1>
-    <p>Offline Mood List + Bundle MP3 (music/)</p>
+    <p>Offline Mood List + Local MP3 / Bundle MP3</p>
   </header>
 
   <section class="card">
@@ -72,6 +79,11 @@
         <option value="Happy">Happy</option>
         <option value="Night">Night</option>
       </select>
+
+      <label for="mp3File" class="file-label">📁 ဖုန်းထဲက MP3 ရွေးရန်</label>
+      <input type="file" id="mp3File" accept="audio/*,.mp3" style="display:none;" />
+      <div id="fileName" class="file-name">MP3 ဖိုင် မရွေးရသေးပါ</div>
+
       <input type="text" id="audioPath" placeholder="Bundle MP3 (ဥပမာ ./music/song1.mp3)" />
       <input type="text" id="link" placeholder="Link (Optional)" />
       <textarea id="note" placeholder="မှတ်စု..."></textarea>
@@ -102,20 +114,53 @@
   </section>
 
   <script>
-    const KEY = "music_mood_vault_clean_v1";
+    const KEY = "music_mood_vault_clean_v2";
     let songs = JSON.parse(localStorage.getItem(KEY) || "[]");
     let activeMood = "All";
+    let pickedAudioData = "";
 
-    function save() { localStorage.setItem(KEY, JSON.stringify(songs)); }
+    function save() {
+      localStorage.setItem(KEY, JSON.stringify(songs));
+    }
     function esc(s) {
       return String(s || "").replace(/[&<>"']/g, m => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[m]));
     }
     function normPath(v) {
       const c = String(v || "").trim();
       if (!c) return "";
-      if (/^(https?:\/\/|file:\/\/|\.?\/)/i.test(c)) return c;
+      if (/^(https?:\/\/|file:\/\/|data:|\.?\/)/i.test(c)) return c;
       return "./music/" + c;
     }
+    function setMsg(text, isErr = false) {
+      const el = document.getElementById("msg");
+      el.textContent = text;
+      el.classList.toggle("err", isErr);
+    }
+
+    document.getElementById("mp3File").addEventListener("change", e => {
+      const file = e.target.files && e.target.files[0];
+      const nameEl = document.getElementById("fileName");
+      pickedAudioData = "";
+      if (!file) {
+        nameEl.textContent = "MP3 ဖိုင် မရွေးရသေးပါ";
+        return;
+      }
+      if (file.size > 6 * 1024 * 1024) {
+        nameEl.textContent = `${file.name} (ဖိုင်ကြီးလွန်းလို့ storage ထဲ မသိမ်းနိုင်ပါ)`;
+        setMsg("6MB အောက် MP3 ဖိုင်ကို ရွေးပါ သို့မဟုတ် ./music/ ထဲ တင်သုံးပါ။", true);
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = () => {
+        pickedAudioData = String(reader.result || "");
+        nameEl.textContent = `ရွေးထားသော ဖိုင်: ${file.name}`;
+        if (!document.getElementById("title").value.trim()) {
+          document.getElementById("title").value = file.name.replace(/\.[^.]+$/, "");
+        }
+        setMsg("MP3 ဖိုင် အဆင်သင့်ဖြစ်ပါပြီ။");
+      };
+      reader.readAsDataURL(file);
+    });
 
     function render() {
       const q = document.getElementById("searchInput").value.trim().toLowerCase();
@@ -148,17 +193,30 @@
 
     document.getElementById("vaultForm").addEventListener("submit", e => {
       e.preventDefault();
-      songs.unshift({
+      const pathSrc = normPath(document.getElementById("audioPath").value);
+      const finalAudio = pickedAudioData || pathSrc;
+      const newItem = {
         id: String(Date.now()),
         title: document.getElementById("title").value.trim(),
         artist: document.getElementById("artist").value.trim(),
         mood: document.getElementById("mood").value,
-        audioSrc: normPath(document.getElementById("audioPath").value),
+        audioSrc: finalAudio,
         link: document.getElementById("link").value.trim(),
         note: document.getElementById("note").value.trim()
-      });
-      save(); e.target.reset(); render();
-      document.getElementById("msg").textContent = "သိမ်းပြီးပါပြီ။";
+      };
+      songs.unshift(newItem);
+      try {
+        save();
+      } catch (_) {
+        songs.shift();
+        setMsg("ဖုန်း storage ပြည့်သွားလို့ MP3 ကို သိမ်းမရပါ။ Path နဲ့ သုံးပါ။", true);
+        return;
+      }
+      pickedAudioData = "";
+      document.getElementById("fileName").textContent = "MP3 ဖိုင် မရွေးရသေးပါ";
+      e.target.reset();
+      render();
+      setMsg("သိမ်းပြီးပါပြီ။");
     });
 
     document.getElementById("searchInput").addEventListener("input", render);
@@ -176,7 +234,7 @@
       const txt = JSON.stringify(songs, null, 2);
       box.style.display = "block"; box.value = txt;
       try { await navigator.clipboard.writeText(txt); } catch (_) {}
-      document.getElementById("msg").textContent = "JSON ထုတ်ပြီးပါပြီ။";
+      setMsg("JSON ထုတ်ပြီးပါပြီ။");
     });
     document.getElementById("toggleImportBtn").addEventListener("click", () => {
       const show = box.style.display === "none";
@@ -188,9 +246,9 @@
         const arr = JSON.parse(box.value);
         if (!Array.isArray(arr)) throw new Error("Array မဟုတ်ပါ");
         songs = arr; save(); render();
-        document.getElementById("msg").textContent = "Import ပြီးပါပြီ။";
+        setMsg("Import ပြီးပါပြီ။");
       } catch (err) {
-        document.getElementById("msg").textContent = "Error: " + err.message;
+        setMsg("Error: " + err.message, true);
       }
     });
 
