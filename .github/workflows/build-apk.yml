@@ -6,6 +6,7 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     env:
       ANDROID_HOME: /usr/local/lib/android/sdk
       ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
@@ -26,10 +27,8 @@ jobs:
 
       - name: Configure Android SDK
         run: |
-          export ANDROID_HOME=/usr/local/lib/android/sdk
-          export ANDROID_SDK_ROOT=/usr/local/lib/android/sdk
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
-          yes | sdkmanager --licenses || true
+          yes | sdkmanager --licenses > /dev/null 2>&1 || true
 
       - name: Install Bubblewrap
         run: npm install -g @bubblewrap/cli
@@ -38,10 +37,12 @@ jobs:
         run: |
           mkdir -p apk-build
           cd apk-build
-          yes | bubblewrap init --manifest=https://mgyi69950-beep.github.io/Mood/manifest.json || true
+          printf 'n\n' | bubblewrap init --manifest=https://mgyi69950-beep.github.io/Mood/manifest.json || true
           ls -la
-          yes | bubblewrap build --skipPwaValidation || true
-          find . -name "*.apk" -maxdepth 4
+          if [ -f twa-manifest.json ]; then
+            printf 'y\n' | bubblewrap build --skipPwaValidation || true
+          fi
+          find . -name "*.apk" -maxdepth 5
 
       - name: Upload APK if built
         uses: actions/upload-artifact@v4
